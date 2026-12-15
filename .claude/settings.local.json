@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cd \"\\\\\\\\wsl.localhost\\\\Ubuntu-22.04\\\\home\\\\fez\\\\projects\\\\HLP\\\\HLP\")",
+      "Bash(git diff *)"
+    ]
+  }
+}
