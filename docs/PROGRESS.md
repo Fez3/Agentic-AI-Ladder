@@ -2,10 +2,10 @@
 
 | Block | Name | Status |
 |-------|------|--------|
-| 1 | Environment | 🔄 In progress |
-| 2 | Baseline + Bob orientation | ⬜ Not started |
+| 1 | Environment | ✅ Done |
+| 2 | Baseline + Bob orientation | ✅ Done |
 | 3 | Refactor plan/execute | ✅ Done |
-| 4 | Refactor verify | ⬜ Not started |
+| 4 | Refactor verify | ✅ Done |
 | 5 | Unit tests | ⬜ Not started |
 | 6 | watsonx smoke test | ⬜ Not started |
 | 7 | Explanation feature | ⬜ Not started |
