@@ -19,12 +19,16 @@ Use this repo as a lab demonstration for the IBM "Generative and Agentic AI Expe
 The full step-by-step guide is in `docs/BUILD_GUIDE.md` (if present).
 
 ## Rules for Claude Code in this repo
-- IBM Bob produces the badge work products. Do NOT write or rewrite code in `draftassist/`,
-  `tests/`, `scripts/` or `docs/` unless I explicitly ask.
-- Your role: environment and setup help, debugging errors, explaining code, running commands
-  (tests, coverage, git), and reviewing Bob's diffs for bugs or ungrounded logic.
-- If you do change any file, make it a separate commit with a message starting `Claude Code:` and
-  add a row to `docs/AI_LOG.md` (tool = Claude Code, files changed, why).
+- Blocks 1–5 were completed by IBM Bob. Bob's trial is now used up.
+- From block 6 onwards, Claude Code writes all code, following `docs/BUILD_GUIDE.md`
+  prompts 4a–5b in order:
+    - 4a → Block 6: `scripts/watsonx_smoke_test.py`
+    - 4b → Block 7: `draftassist/explain.py` + prompt file
+    - 4c → Block 8: tests for `explain.py`
+    - 5a → Block 9: `draftassist/guardrails.py` + tests
+    - 5b → Block 10: `scripts/eval_explanations.py` + `docs/EVAL.md`
+- Each change must be a separate commit with a message starting `Claude Code:` and a
+  corresponding row added to `docs/AI_LOG.md` (tool = Claude Code, files changed, why).
 - Never print, log or commit secrets. `.env` holds WATSONX_URL, WATSONX_APIKEY and
   WATSONX_PROJECT_ID and must stay in `.gitignore`.
 - Python: use the project venv at `.venv` (Python 3.12, created with uv). Don't touch system Python.
