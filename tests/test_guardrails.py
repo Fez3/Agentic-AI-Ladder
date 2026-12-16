@@ -4,7 +4,9 @@ docs/evidence/board_top10_explained.md / board_run2_row7.md.
 """
 import pytest
 from draftassist.guardrails import check_grounding
-from draftassist.explain import _row_fields, _build_comparisons, _select_model_comparisons
+from draftassist.explain import (
+    _row_fields, _build_comparisons, _select_model_comparisons, DEFAULT_MODEL_ID,
+)
 import pandas as pd
 
 # ---------------------------------------------------------------------------
@@ -71,6 +73,32 @@ def test_v11_b_no_spurious_number_flags():
     result = check_grounding(V11_B_TEXT, HALE_COLE, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
     num_flags = [f for f in result["hard_flags"] if "ungrounded number" in f]
     assert num_flags == [], f"unexpected number flags: {num_flags}"
+
+# ---------------------------------------------------------------------------
+# v1.2 Case B — "Player WR #7" placeholder; the "7" must not trigger a number flag
+# Source: docs/PROMPT_LAB.md, v1.2 run 2 output B (verbatim)
+# ---------------------------------------------------------------------------
+V12_B_TEXT = (
+    "Marcus Hale is recommended over Player WR #7 because he has a higher draft value, "
+    "which is crucial for securing a top-tier running back in this 12-team half-PPR IDP league. "
+    "Despite Player WR #7 having a higher survival probability, the need for a strong RB to fill "
+    "open roster slots makes Marcus Hale the better choice."
+)
+# draft value and survival probability were the two comparisons sent; Hale wins on DV,
+# Player WR #7 has the higher survival probability (0.61 vs 0.22).
+V12_B_SENT = {
+    "draft value":          {"Marcus Hale": 51.5, "Player WR #7": 42.3},
+    "survival probability": {"Marcus Hale": 0.22, "Player WR #7": 0.61},
+}
+
+def test_case_b_player_wr7_grounded_no_number_flag():
+    result = check_grounding(
+        V12_B_TEXT, V12_B_SENT, "Marcus Hale", "Player WR #7",
+        ["Marcus Hale", "Player WR #7"],
+    )
+    num_flags = [f for f in result["hard_flags"] if "ungrounded number" in f]
+    assert num_flags == [], f"digit in 'Player WR #7' should not be flagged: {num_flags}"
+    assert result["grounded"], f"expected grounded, got hard flags: {result['hard_flags']}"
 
 # ---------------------------------------------------------------------------
 # Board run 2, row 7 — unsupported comparison (position rank) + numbers 1, 2
@@ -256,3 +284,57 @@ def test_12_team_no_number_flag():
     result = check_grounding(LEAGUE_TEXT, LEAGUE_SENT, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
     num_flags = [f for f in result["hard_flags"] if "ungrounded number" in f and "'12'" in f]
     assert num_flags == [], f"'12' in '12-team' should not be flagged: {result['hard_flags']}"
+
+
+# ---------------------------------------------------------------------------
+# Integration: explain_pick with a mock Granite reply containing a false
+# direction claim → grounding catches it → source="template", reason="grounding_failed"
+# ---------------------------------------------------------------------------
+
+class _MockModel:
+    model_id = DEFAULT_MODEL_ID
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def chat(self, messages):  # noqa: ARG002
+        return {
+            "choices": [{"message": {"content": self._text}}],
+            "model_id": self.model_id,
+        }
+
+
+def test_explain_pick_grounding_failed():
+    """A false direction claim from Granite is caught and replaced with the template."""
+    from draftassist.explain import explain_pick
+
+    # pick draft_value > alt draft_value → abstain guard doesn't fire
+    # injury_risk: pick=0.18, alt=0.12 → alt has LOWER risk (Hale's is higher)
+    pick_row = pd.Series({
+        "name_rank": "Marcus Hale", "position": "RB", "pos_rank": 1,
+        "blended_points": 180.0, "por": 51.5, "injury_risk": 0.18,
+        "draft_value": 51.5,
+    })
+    alt_row = pd.Series({
+        "name_rank": "Devin Cole", "position": "RB", "pos_rank": 2,
+        "blended_points": 160.0, "por": 42.3, "injury_risk": 0.12,
+        "draft_value": 42.3,
+    })
+    alternatives = pd.DataFrame([alt_row])
+
+    # False direction: claims Hale's injury risk (0.18) is lower than Cole's (0.12)
+    false_text = (
+        "Marcus Hale is recommended over Devin Cole because his draft value of 51.5 is higher. "
+        "Marcus Hale's injury risk of 0.18 is also lower than Devin Cole's 0.12, "
+        "making him the safer pick."
+    )
+    result = explain_pick(
+        pick_row, alternatives, ["RB", "FLEX"],
+        model=_MockModel(false_text),
+        known_names=HALE_COLE_KNOWN,
+    )
+
+    assert result["source"] == "template",  f"expected template, got {result['source']!r}"
+    assert result["reason"] == "grounding_failed", f"expected grounding_failed, got {result['reason']!r}"
+    assert not result["grounded"]
+    assert result["hard_flags"], "expected at least one hard flag"

@@ -14,6 +14,7 @@ Design (v1.2 — from docs/PROMPT_LAB.md findings):
 from __future__ import annotations
 
 import concurrent.futures
+import datetime
 import json
 import logging
 import os
@@ -35,6 +36,16 @@ _system_prompt_cache: Optional[str] = None
 # Reused across calls; built once from .env on first API request.
 _model_cache: Optional[tuple] = None
 log = logging.getLogger(__name__)
+
+_LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "explanations.jsonl"
+
+# Maps the plain-English field phrases used in comparison strings to pick/alt dict keys.
+_FIELD_TO_KEY: dict[str, str] = {
+    "draft value":             "draft_value",
+    "points over replacement": "por",
+    "injury risk":             "injury_risk",
+    "survival probability":    "survival_prob",
+}
 
 
 def _system_prompt() -> str:
@@ -268,6 +279,77 @@ def _get_model() -> tuple[Any, str]:
 
 
 # ---------------------------------------------------------------------------
+# Grounding + audit log
+# ---------------------------------------------------------------------------
+
+from draftassist.guardrails import check_grounding  # noqa: E402 (after package init)
+
+
+def _sent_comparisons_dict(pick: dict, alt: dict, model_comparisons: list[str]) -> dict:
+    """Convert the 2 model comparison strings to the dict format check_grounding expects."""
+    result: dict = {}
+    for stmt in model_comparisons:
+        sl = stmt.lower()
+        for field, key in _FIELD_TO_KEY.items():
+            if field in sl:
+                pv = pick.get(key)
+                av = alt.get(key)
+                if pv is not None and av is not None:
+                    result[field] = {pick["name"]: float(pv), alt["name"]: float(av)}
+                break
+    return result
+
+
+def _append_log(record: dict) -> None:
+    try:
+        _LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with _LOG_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+    except Exception:
+        log.warning("Failed to write explanation log", exc_info=True)
+
+
+def _finalize(
+    result: dict,
+    pick: dict,
+    alt: dict,
+    model_comparisons: list[str],
+    known: list[str],
+) -> dict:
+    """Run grounding on Granite replies; add grounding fields; write audit log."""
+    model_text: str | None = result["text"] if result["source"] == "granite" else None
+    if result["source"] == "granite":
+        sent = _sent_comparisons_dict(pick, alt, model_comparisons)
+        gr = check_grounding(result["text"], sent, pick["name"], alt["name"], known)
+        result["grounded"]   = gr["grounded"]
+        result["hard_flags"] = gr["hard_flags"]
+        result["soft_flags"] = gr["soft_flags"]
+        if not gr["grounded"]:
+            result["text"]   = _template_text(pick, alt, model_comparisons)
+            result["source"] = "template"
+            result["reason"] = "grounding_failed"
+    else:
+        result["grounded"]   = True
+        result["hard_flags"] = []
+        result["soft_flags"] = []
+    _append_log({
+        "timestamp":      datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "model_id":       result["model_id"],
+        "prompt_version": result["prompt_version"],
+        "pick":           pick["name"],
+        "alt":            alt["name"],
+        "source":         result["source"],
+        "reason":         result["reason"],
+        "grounded":       result["grounded"],
+        "hard_flags":     result["hard_flags"],
+        "soft_flags":     result["soft_flags"],
+        "model_text":     model_text,
+        "final_text":     result["text"],
+    })
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -276,6 +358,7 @@ def explain_pick(
     alternatives: pd.DataFrame,
     roster_needs: list[str],
     model: Any = None,
+    known_names: list[str] | None = None,
 ) -> dict:
     """
     Explain a draft recommendation in 2–3 plain-English sentences.
@@ -291,6 +374,9 @@ def explain_pick(
     model:
         Pre-constructed ``ModelInference`` instance.  If ``None``, one is
         built from ``.env`` credentials and cached for subsequent calls.
+    known_names:
+        All player names visible on the board; used by the grounding check to
+        flag unauthorized name mentions.  Defaults to [pick, alt] when omitted.
 
     Returns
     -------
@@ -299,9 +385,13 @@ def explain_pick(
         ``facts``         — the fact sheet sent to the model (2 comparisons)
         ``comparisons``   — all pre-computed comparison statements (up to 4)
         ``source``        — ``"granite"`` or ``"template"``
-        ``reason``        — ``"ok"``, ``"pick_not_highest"``, ``"near_tie"``, or ``"api_error"``
+        ``reason``        — ``"ok"``, ``"pick_not_highest"``, ``"near_tie"``,
+                            ``"grounding_failed"``, or ``"api_error"``
         ``model_id``      — model identifier
         ``prompt_version``— ``"v1.2"``
+        ``grounded``      — True when no hard grounding flags fired
+        ``hard_flags``    — list of hard-flag descriptions from check_grounding
+        ``soft_flags``    — list of soft-flag descriptions from check_grounding
     """
     pick = _row_fields(pick_row)
 
@@ -317,6 +407,8 @@ def explain_pick(
         }
         all_alt_values = []
 
+    _known = known_names if known_names is not None else [pick["name"], alt["name"]]
+
     comparisons = _build_comparisons(pick, alt)
 
     # --- Abstain in code -------------------------------------------------------
@@ -327,7 +419,7 @@ def explain_pick(
             "comparisons":      comparisons,
             "roster_needs":     roster_needs,
         }
-        return {
+        return _finalize({
             "text":           _template_text(pick, alt, comparisons, pick_not_highest=True),
             "facts":          facts,
             "comparisons":    comparisons,
@@ -335,7 +427,7 @@ def explain_pick(
             "reason":         "pick_not_highest",
             "model_id":       DEFAULT_MODEL_ID,
             "prompt_version": PROMPT_VERSION,
-        }
+        }, pick, alt, [], _known)
 
     # --- Near-tie: gap too small to be meaningful ----------------------------
     gap = pick["draft_value"] - alt["draft_value"]
@@ -351,7 +443,7 @@ def explain_pick(
             "comparisons":      comparisons,
             "roster_needs":     roster_needs,
         }
-        return {
+        return _finalize({
             "text":           near_tie_text,
             "facts":          near_tie_facts,
             "comparisons":    comparisons,
@@ -359,7 +451,7 @@ def explain_pick(
             "reason":         "near_tie",
             "model_id":       DEFAULT_MODEL_ID,
             "prompt_version": PROMPT_VERSION,
-        }
+        }, pick, alt, [], _known)
 
     # --- Select 2 comparisons for the model ------------------------------------
     model_comparisons = _select_model_comparisons(pick, alt, comparisons)
@@ -378,7 +470,7 @@ def explain_pick(
             model, model_id = _get_model()
         except Exception:
             log.exception("Failed to build watsonx ModelInference")
-            return {
+            return _finalize({
                 "text":           _template_text(pick, alt, comparisons),
                 "facts":          facts,
                 "comparisons":    comparisons,
@@ -386,7 +478,7 @@ def explain_pick(
                 "reason":         "api_error",
                 "model_id":       model_id,
                 "prompt_version": PROMPT_VERSION,
-            }
+            }, pick, alt, model_comparisons, _known)
     else:
         model_id = getattr(model, "model_id", DEFAULT_MODEL_ID)
 
@@ -408,7 +500,7 @@ def explain_pick(
         text = response["choices"][0]["message"]["content"].strip()
         returned_model_id = response.get("model_id", model_id)
 
-        return {
+        return _finalize({
             "text":           text,
             "facts":          facts,
             "comparisons":    comparisons,
@@ -416,11 +508,11 @@ def explain_pick(
             "reason":         "ok",
             "model_id":       returned_model_id,
             "prompt_version": PROMPT_VERSION,
-        }
+        }, pick, alt, model_comparisons, _known)
 
     except Exception:
         log.exception("watsonx chat call failed or timed out")
-        return {
+        return _finalize({
             "text":           _template_text(pick, alt, comparisons),
             "facts":          facts,
             "comparisons":    comparisons,
@@ -428,4 +520,4 @@ def explain_pick(
             "reason":         "api_error",
             "model_id":       model_id,
             "prompt_version": PROMPT_VERSION,
-        }
+        }, pick, alt, model_comparisons, _known)

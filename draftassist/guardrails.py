@@ -35,11 +35,17 @@ def check_grounding(
     hard: list[str] = []
     soft: list[str] = []
 
-    # Hard 1: numbers not within ±0.05 of any sent value
+    # Hard 1: numbers not within ±0.05 of any sent value.
+    # Strip player names first so digits embedded in names (e.g. "Player WR #7") are excluded.
+    _name_re = re.compile(
+        r'(?:' + re.escape(pick_name) + r'|' + re.escape(alt_name) + r')',
+        re.IGNORECASE,
+    )
+    scrubbed = _name_re.sub('', text)
     allowed = _sent_values(sent_comparisons)
     seen_nums: set[str] = set()
-    for m in re.finditer(r'\b\d+(?:\.\d+)?', text):
-        if m.end() < len(text) and text[m.end()] == '-':
+    for m in re.finditer(r'\b\d+(?:\.\d+)?', scrubbed):
+        if m.end() < len(scrubbed) and scrubbed[m.end()] == '-':
             continue  # skip hyphenated tokens like "12-team"
         raw = m.group()
         if raw in seen_nums:
