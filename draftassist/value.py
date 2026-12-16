@@ -813,6 +813,8 @@ def recommend_picks(
     num_teams: int,
     my_team_key: Optional[int],
     top_n: int = 15,
+    explain: bool = False,
+    explain_top_n: int = 10,
 ) -> pd.DataFrame:
     """Return the top-N recommended picks for your next turn.
 
@@ -866,6 +868,8 @@ def recommend_picks(
         ``basis_detail``, ``basis_is_real_data``, ``team_value``,
         ``trade_component``, ``pick_reason``, ``final_score``, ``adp``,
         ``likely_gone``, ``bye``, ``bye_conflict``.
+        When *explain* is ``True``, an ``explanation`` column is appended
+        for the top *explain_top_n* rows (remaining rows get ``""``).
     """
     available = pool[~pool["player_id"].isin(drafted_ids)].copy()
 
@@ -938,15 +942,35 @@ def recommend_picks(
         else:
             available = forced
 
-    return (
-        available.sort_values("final_score", ascending=False)
-        .head(top_n)[
-            [
-                "name_rank", "position", "team", "draft_value",
-                "value_basis", "basis_detail", "basis_is_real_data",
-                "team_value", "trade_component", "pick_reason",
-                "final_score", "adp", "likely_gone", "bye", "bye_conflict",
-            ]
+    _out_cols = [
+        "name_rank", "position", "team", "draft_value",
+        "value_basis", "basis_detail", "basis_is_real_data",
+        "team_value", "trade_component", "pick_reason",
+        "final_score", "adp", "likely_gone", "bye", "bye_conflict",
+    ]
+    top = available.sort_values("final_score", ascending=False).head(top_n).copy()
+
+    if explain:
+        from draftassist.explain import explain_pick  # lazy — keeps watsonx optional
+        roster_needs = [
+            slot for slot, cnt in my_open_slots.items() for _ in range(cnt)
         ]
-        .rename(columns={"name_rank": "name"})
-    )
+        # Add survival_prob so the fact sheet can include it
+        adp_std_col = "adp_std" if "adp_std" in top.columns else None
+        if npn is not None:
+            top["survival_prob"] = top.apply(
+                lambda r: survival_probability(
+                    r.get("adp"),
+                    r.get(adp_std_col) if adp_std_col else None,
+                    npn,
+                ) if pd.notna(r.get("adp", float("nan"))) else None,
+                axis=1,
+            )
+        rest = available[~available.index.isin(top.index)]
+        texts: list[str] = []
+        for _, row in top.head(explain_top_n).iterrows():
+            texts.append(explain_pick(row, rest, roster_needs)["text"])
+        top["explanation"] = texts + [""] * (len(top) - len(texts))
+        _out_cols = _out_cols + ["explanation"]
+
+    return top[_out_cols].rename(columns={"name_rank": "name"})
