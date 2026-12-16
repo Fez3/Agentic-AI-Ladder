@@ -28,6 +28,8 @@ DEFAULT_MODEL_ID = "ibm/granite-4-h-small"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "explain_v1_2.txt"
 
 _system_prompt_cache: Optional[str] = None
+# Reused across calls; built once from .env on first API request.
+_model_cache: Optional[tuple] = None
 log = logging.getLogger(__name__)
 
 
@@ -46,9 +48,36 @@ _ALLOWED_CHARS: frozenset[str] = frozenset(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .'- "
 )
 
-def _sanitize_name(raw: Any) -> str:
-    """Keep letters, spaces, periods, apostrophes and hyphens; cap at 40 chars."""
-    return "".join(c for c in str(raw) if c in _ALLOWED_CHARS)[:40].strip()
+# Words that suggest prompt-injection in a player name.
+# Permanent fix: source names from the canonical Sleeper player record via
+# the Sleeper API, not from free-text input, so injection cannot arrive here.
+_INJECTION_WORDS: frozenset[str] = frozenset({
+    "ignore", "instruction", "instructions", "previous", "prior",
+    "system", "say", "assistant",
+})
+
+
+def _sanitize_name(raw: Any, pos: str = "", pos_rank: int = 0) -> str:
+    """Return a safe display name from a raw player-name value.
+
+    1. Replace disallowed characters with a space; collapse whitespace.
+    2. Cap at 4 words and 30 characters.
+    3. If any word matches an injection-indicator, replace the entire name
+       with 'Player <pos> #<pos_rank>' and log a warning.
+    """
+    cleaned = "".join(c if c in _ALLOWED_CHARS else " " for c in str(raw))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    words = cleaned.split()[:4]
+    capped = " ".join(words)[:30].strip()
+
+    lower_words = {w.lower() for w in capped.split()}
+    if lower_words & _INJECTION_WORDS:
+        replacement = f"Player {pos} #{pos_rank}" if pos else "Player"
+        log.warning("Possible prompt injection in name %r — using %r", raw, replacement)
+        return replacement
+
+    return capped
 
 
 # ---------------------------------------------------------------------------
@@ -57,10 +86,12 @@ def _sanitize_name(raw: Any) -> str:
 
 def _row_fields(row: pd.Series) -> dict:
     """Extract the numeric fact-sheet fields from a pool row."""
-    # name_rank is the display name in the full pool; fall back to 'name'
     raw_name = row.get("name_rank")
     if raw_name is None or (isinstance(raw_name, float) and pd.isna(raw_name)):
         raw_name = row.get("name", "")
+
+    pos = str(row.get("position", ""))
+    pos_rank = int(row.get("pos_rank", 0))
 
     survival = row.get("survival_prob")
     survival_val = (
@@ -70,9 +101,9 @@ def _row_fields(row: pd.Series) -> dict:
     )
 
     return {
-        "name":           _sanitize_name(raw_name),
-        "position":       str(row.get("position", "")),
-        "pos_rank":       int(row.get("pos_rank", 0)),
+        "name":           _sanitize_name(raw_name, pos, pos_rank),
+        "position":       pos,
+        "pos_rank":       pos_rank,
         "blended_points": round(float(row.get("blended_points", 0.0)), 1),
         "por":            round(float(row.get("por", 0.0)), 1),
         "injury_risk":    round(float(row.get("injury_risk", 0.0)), 2),
@@ -90,33 +121,33 @@ def _build_comparisons(pick: dict, alt: dict) -> list[str]:
     Return true plain-English statements comparing pick to best alternative.
 
     Every statement reflects actual direction; never invents a winner.
-    If the pick is worse on a field that direction is stated honestly.
+    Order: draft_value, points over replacement, injury_risk, survival_prob.
     """
     stmts: list[str] = []
     p, a = pick["name"], alt["name"]
 
-    # draft_value
     pv, av = pick["draft_value"], alt["draft_value"]
     if pv > av:
         stmts.append(f"{p} has a higher draft value than {a} ({pv} vs {av})")
     elif av > pv:
         stmts.append(f"{a} has a higher draft value than {p} ({av} vs {pv})")
 
-    # POR
     pv, av = pick["por"], alt["por"]
     if pv > av:
-        stmts.append(f"{p} has a higher POR than {a} ({pv} vs {av})")
+        stmts.append(
+            f"{p} has a higher points over replacement than {a} ({pv} vs {av})"
+        )
     elif av > pv:
-        stmts.append(f"{a} has a higher POR than {p} ({av} vs {pv})")
+        stmts.append(
+            f"{a} has a higher points over replacement than {p} ({av} vs {pv})"
+        )
 
-    # injury_risk — lower is better
     pv, av = pick["injury_risk"], alt["injury_risk"]
     if pv < av:
         stmts.append(f"{p} has the lower injury risk ({pv} vs {av})")
     elif av < pv:
         stmts.append(f"{a} has the lower injury risk ({av} vs {pv})")
 
-    # survival_prob — only when both are present
     ps, as_ = pick.get("survival_prob"), alt.get("survival_prob")
     if ps is not None and as_ is not None:
         if ps > as_:
@@ -131,12 +162,70 @@ def _build_comparisons(pick: dict, alt: dict) -> list[str]:
     return stmts
 
 
+def _select_model_comparisons(pick: dict, alt: dict, all_comparisons: list[str]) -> list[str]:
+    """Select the 2 most informative comparisons to send to the model.
+
+    Always includes the draft-value statement (index 0 in all_comparisons when
+    this function is called — the abstain guard ensures pick draft_value is
+    strictly greatest, so a draft-value comparison is always present at [0]).
+    Then picks whichever remaining statement has the largest relative numeric gap.
+    """
+    if not all_comparisons:
+        return []
+    selected = [all_comparisons[0]]
+    if len(all_comparisons) <= 1:
+        return selected
+
+    # Walk _build_comparisons order (after draft_value) and score by relative gap.
+    idx = 1
+    gaps: list[tuple[float, str]] = []
+
+    pv, av = pick["por"], alt["por"]
+    if pv != av and idx < len(all_comparisons):
+        gaps.append((abs(pv - av) / max(abs(pv), abs(av), 1.0), all_comparisons[idx]))
+        idx += 1
+
+    pv, av = pick["injury_risk"], alt["injury_risk"]
+    if pv != av and idx < len(all_comparisons):
+        gaps.append((abs(pv - av) / max(abs(pv), abs(av), 0.001), all_comparisons[idx]))
+        idx += 1
+
+    ps, as_ = pick.get("survival_prob"), alt.get("survival_prob")
+    if ps is not None and as_ is not None and ps != as_ and idx < len(all_comparisons):
+        gaps.append((abs(ps - as_) / max(abs(ps), abs(as_), 0.001), all_comparisons[idx]))
+
+    if gaps:
+        selected.append(max(gaps, key=lambda x: x[0])[1])
+
+    return selected
+
+
 # ---------------------------------------------------------------------------
 # Template fallback
 # ---------------------------------------------------------------------------
 
-def _template_text(pick: dict, alt: dict, comparisons: list[str]) -> str:
-    """Deterministic explanation from the first two pre-computed comparisons."""
+def _template_text(
+    pick: dict,
+    alt: dict,
+    comparisons: list[str],
+    pick_not_highest: bool = False,
+) -> str:
+    """Deterministic explanation from pre-computed comparisons."""
+    if pick_not_highest:
+        pv, av = pick["draft_value"], alt["draft_value"]
+        if av > pv:
+            dv = (
+                f"{alt['name']} has a higher draft value than {pick['name']}"
+                f" ({av} vs {pv})"
+            )
+        elif pv > av:
+            dv = (
+                f"{pick['name']} has a higher draft value than {alt['name']}"
+                f" ({pv} vs {av})"
+            )
+        else:
+            dv = f"{pick['name']} and {alt['name']} have the same draft value ({pv})"
+        return f"No clear recommendation: {dv}."
     if comparisons:
         return ". ".join(comparisons[:2]) + "."
     return (
@@ -149,8 +238,12 @@ def _template_text(pick: dict, alt: dict, comparisons: list[str]) -> str:
 # Model construction
 # ---------------------------------------------------------------------------
 
-def _build_model() -> tuple[Any, str]:
-    """Build a ModelInference from .env credentials. Returns (model, model_id)."""
+def _get_model() -> tuple[Any, str]:
+    """Return the cached (model, model_id), building it on first call."""
+    global _model_cache
+    if _model_cache is not None:
+        return _model_cache
+
     from dotenv import load_dotenv
     load_dotenv()
     from ibm_watsonx_ai import Credentials
@@ -166,7 +259,8 @@ def _build_model() -> tuple[Any, str]:
         project_id=os.environ["WATSONX_PROJECT_ID"],
         params={"temperature": 0, "max_tokens": 200},
     )
-    return model, DEFAULT_MODEL_ID
+    _model_cache = (model, DEFAULT_MODEL_ID)
+    return _model_cache
 
 
 # ---------------------------------------------------------------------------
@@ -192,24 +286,21 @@ def explain_pick(
         Open starting slot types on the user's current roster.
     model:
         Pre-constructed ``ModelInference`` instance.  If ``None``, one is
-        built from ``.env`` credentials.
+        built from ``.env`` credentials and cached for subsequent calls.
 
     Returns
     -------
     dict
         ``text``          — the explanation string
-        ``facts``         — the fact sheet sent to the model (or used for
-                            the template)
-        ``comparisons``   — pre-computed comparison statements
+        ``facts``         — the fact sheet sent to the model (2 comparisons)
+        ``comparisons``   — all pre-computed comparison statements (up to 4)
         ``source``        — ``"granite"`` or ``"template"``
-        ``reason``        — ``"ok"``, ``"pick_not_highest"``, or
-                            ``"api_error"``
+        ``reason``        — ``"ok"``, ``"pick_not_highest"``, or ``"api_error"``
         ``model_id``      — model identifier
         ``prompt_version``— ``"v1.2"``
     """
     pick = _row_fields(pick_row)
 
-    # Best alternative = highest draft_value
     if not alternatives.empty:
         best_idx = alternatives["draft_value"].idxmax()
         alt = _row_fields(alternatives.loc[best_idx])
@@ -224,19 +315,16 @@ def explain_pick(
 
     comparisons = _build_comparisons(pick, alt)
 
-    facts: dict = {
-        "pick":             pick,
-        "best_alternative": alt,
-        "comparisons":      comparisons,
-        "roster_needs":     roster_needs,
-    }
-
     # --- Abstain in code -------------------------------------------------------
-    # If the pick's draft_value is not strictly greater than every alternative,
-    # return the template without calling the model.
     if any(pick["draft_value"] <= v for v in all_alt_values):
+        facts: dict = {
+            "pick":             pick,
+            "best_alternative": alt,
+            "comparisons":      comparisons,
+            "roster_needs":     roster_needs,
+        }
         return {
-            "text":           _template_text(pick, alt, comparisons),
+            "text":           _template_text(pick, alt, comparisons, pick_not_highest=True),
             "facts":          facts,
             "comparisons":    comparisons,
             "source":         "template",
@@ -245,11 +333,21 @@ def explain_pick(
             "prompt_version": PROMPT_VERSION,
         }
 
+    # --- Select 2 comparisons for the model ------------------------------------
+    model_comparisons = _select_model_comparisons(pick, alt, comparisons)
+
+    facts = {
+        "pick":             pick,
+        "best_alternative": alt,
+        "comparisons":      model_comparisons,
+        "roster_needs":     roster_needs,
+    }
+
     # --- Build model if not supplied -------------------------------------------
     model_id = DEFAULT_MODEL_ID
     if model is None:
         try:
-            model, model_id = _build_model()
+            model, model_id = _get_model()
         except Exception:
             log.exception("Failed to build watsonx ModelInference")
             return {
@@ -264,16 +362,20 @@ def explain_pick(
     else:
         model_id = getattr(model, "model_id", DEFAULT_MODEL_ID)
 
-    # --- Call the model with a 30-second timeout -------------------------------
+    # --- Call the model; 60-second timeout, one retry on timeout ---------------
     messages = [
         {"role": "system",  "content": _system_prompt()},
         {"role": "user",    "content": json.dumps(facts)},
     ]
 
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(model.chat, messages=messages)
-            response = future.result(timeout=30)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                response = executor.submit(model.chat, messages=messages).result(timeout=60)
+        except concurrent.futures.TimeoutError:
+            log.warning("watsonx chat timed out on first attempt; retrying")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                response = executor.submit(model.chat, messages=messages).result(timeout=60)
 
         text = response["choices"][0]["message"]["content"].strip()
         returned_model_id = response.get("model_id", model_id)
