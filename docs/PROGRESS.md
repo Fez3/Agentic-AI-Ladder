@@ -8,8 +8,8 @@
 | 4 | Refactor verify | ✅ Done |
 | 5 | Unit tests | ✅ Done |
 | 6 | watsonx smoke test | ✅ Done |
-| 7 | Explanation feature | ⬜ Not started |
-| 8 | Explanation tests + demo | ⬜ Not started |
+| 7 | Explanation feature | ✅ Done |
+| 8 | Explanation tests + demo | ✅ Done |
 | 9 | Grounding guardrail | ⬜ Not started |
 | 10 | Eval + human review | ⬜ Not started |
 | 11 | Docs + evidence | ⬜ Not started |
