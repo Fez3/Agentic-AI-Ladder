@@ -7,7 +7,7 @@
 | 3 | Refactor plan/execute | ✅ Done |
 | 4 | Refactor verify | ✅ Done |
 | 5 | Unit tests | ✅ Done |
-| 6 | watsonx smoke test | ⬜ Not started |
+| 6 | watsonx smoke test | ✅ Done |
 | 7 | Explanation feature | ⬜ Not started |
 | 8 | Explanation tests + demo | ⬜ Not started |
 | 9 | Grounding guardrail | ⬜ Not started |

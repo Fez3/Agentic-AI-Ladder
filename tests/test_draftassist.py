@@ -1152,3 +1152,85 @@ class TestMatchKeySingleToken:
         """'Johnson Jr' → strip 'jr' → one token 'johnson' → 'johnson'."""
         from draftassist.utils import match_key
         assert match_key("Johnson Jr") == "johnson"
+
+
+# ===========================================================================
+# 18. Trade tool — position selection (regression for alphabetical tie-break bug)
+# ===========================================================================
+
+class TestSuggestTradesPositionSelection:
+    """
+    Regression test for the bug in suggest_trades where give_positions[0]
+    is chosen after sorted(), picking alphabetically (DB < WR) rather than
+    by trade value.
+
+    Scenario
+    --------
+    My team has surplus at both DB (best value 20) and WR (best value 80).
+    The trade partner needs both positions and has surplus RB that my team
+    needs.  The correct suggestion is to give WR (80 >> 20).  The current
+    code gives DB because "DB" < "WR" alphabetically.
+    """
+
+    @pytest.fixture()
+    def trade_fixture(self):
+        from draftassist.inseason import suggest_trades
+
+        # roster_positions: 2 WR starters, 1 DB starter, 2 RB starters, 4 bench
+        roster_positions = ["WR", "WR", "DB", "RB", "RB", "BN", "BN", "BN", "BN"]
+        starter_counts = Counter({"WR": 2, "DB": 1, "RB": 2})
+
+        # Full pool — both rosters combined so league medians are realistic
+        pool = pd.DataFrame([
+            # --- my team (roster_id=1) ---
+            # DB: 1 direct slot, 3 players → surplus (2 bench > 0)
+            {"player_id": "m_db1", "position": "DB", "draft_value": 20.0, "name_rank": "DB Star"},
+            {"player_id": "m_db2", "position": "DB", "draft_value": 15.0, "name_rank": "DB Bench1"},
+            {"player_id": "m_db3", "position": "DB", "draft_value": 10.0, "name_rank": "DB Bench2"},
+            # WR: 2 direct slots, 4 players → surplus (2 bench > 0); best is 80
+            {"player_id": "m_wr1", "position": "WR", "draft_value": 80.0, "name_rank": "WR Star1"},
+            {"player_id": "m_wr2", "position": "WR", "draft_value": 75.0, "name_rank": "WR Star2"},
+            {"player_id": "m_wr3", "position": "WR", "draft_value": 60.0, "name_rank": "WR Bench1"},
+            {"player_id": "m_wr4", "position": "WR", "draft_value": 50.0, "name_rank": "WR Bench2"},
+            # RB: 2 direct slots, only 1 player → exposed (need)
+            {"player_id": "m_rb1", "position": "RB", "draft_value": 10.0, "name_rank": "RB Weak"},
+            # --- partner (roster_id=2) ---
+            # DB: 1 direct slot, 0 players → exposed (need)
+            # WR: 2 direct slots, 0 players → exposed (need)
+            # RB: 2 direct slots, 4 players → surplus (2 bench > 0)
+            {"player_id": "t_rb1", "position": "RB", "draft_value": 70.0, "name_rank": "RB Star1"},
+            {"player_id": "t_rb2", "position": "RB", "draft_value": 65.0, "name_rank": "RB Star2"},
+            {"player_id": "t_rb3", "position": "RB", "draft_value": 55.0, "name_rank": "RB Bench1"},
+            {"player_id": "t_rb4", "position": "RB", "draft_value": 45.0, "name_rank": "RB Bench2"},
+        ])
+
+        rosters = [
+            {"roster_id": 1, "players": [
+                "m_db1", "m_db2", "m_db3",
+                "m_wr1", "m_wr2", "m_wr3", "m_wr4",
+                "m_rb1",
+            ]},
+            {"roster_id": 2, "players": ["t_rb1", "t_rb2", "t_rb3", "t_rb4"]},
+        ]
+
+        return suggest_trades, pool, rosters, roster_positions, starter_counts
+
+    def test_wr_trade_proposed_over_db(self, trade_fixture):
+        """When surplus exists at both DB and WR and WR is worth 4× more,
+        the suggested give position must be WR, not DB."""
+        suggest_trades, pool, rosters, roster_positions, starter_counts = trade_fixture
+
+        result = suggest_trades(
+            my_roster_id=1,
+            rosters=rosters,
+            pool=pool,
+            roster_positions=roster_positions,
+            starter_counts=starter_counts,
+        )
+
+        assert not result.empty, "Expected at least one trade proposal"
+        assert result.iloc[0]["give_position"] == "WR", (
+            f"Expected give_position='WR' (draft_value 80 >> DB draft_value 20) "
+            f"but got '{result.iloc[0]['give_position']}'. "
+            "This is the alphabetical tie-break bug: sorted(['DB','WR'])[0] == 'DB'."
+        )
