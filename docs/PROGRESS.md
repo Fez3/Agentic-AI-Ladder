@@ -6,7 +6,7 @@
 | 2 | Baseline + Bob orientation | ✅ Done |
 | 3 | Refactor plan/execute | ✅ Done |
 | 4 | Refactor verify | ✅ Done |
-| 5 | Unit tests | ⬜ Not started |
+| 5 | Unit tests | ✅ Done |
 | 6 | watsonx smoke test | ⬜ Not started |
 | 7 | Explanation feature | ⬜ Not started |
 | 8 | Explanation tests + demo | ⬜ Not started |
