@@ -3,7 +3,7 @@ Guardrail tests using real Granite outputs from docs/PROMPT_LAB.md and
 docs/evidence/board_top10_explained.md / board_run2_row7.md.
 """
 import pytest
-from draftassist.guardrails import check_grounding
+from draftassist.guardrails import check_grounding, _surname
 from draftassist.explain import (
     _row_fields, _build_comparisons, _select_model_comparisons, DEFAULT_MODEL_ID,
 )
@@ -13,12 +13,20 @@ import pandas as pd
 # Shared fact data mirroring the PROMPT_LAB.md fact sheets
 # ---------------------------------------------------------------------------
 
-# v1.1 A/B: Hale vs Cole
-HALE_COLE = {
-    "draft value":            {"Marcus Hale": 40.0, "Devin Cole": 42.3},
-    "points over replacement": {"Marcus Hale": 51.5, "Devin Cole": 42.3},
-    "injury risk":            {"Marcus Hale": 0.18, "Devin Cole": 0.12},
-    "survival probability":   {"Marcus Hale": 0.22, "Devin Cole": 0.61},
+# v1.1 A: Hale draft_value=40.0 (below Cole's 42.3) — the abstain case
+HALE_COLE_A = {
+    "draft value":             {"Marcus Hale": 40.0, "Devin Cole": 42.3},
+    "points over replacement": {"Marcus Hale": 62.8, "Devin Cole": 48.1},
+    "injury risk":             {"Marcus Hale": 0.18, "Devin Cole": 0.12},
+    "survival probability":    {"Marcus Hale": 0.22, "Devin Cole": 0.61},
+}
+
+# v1.1 B: Hale draft_value=51.5 (above Cole's 42.3) — the normal / direction-error case
+HALE_COLE_B = {
+    "draft value":             {"Marcus Hale": 51.5, "Devin Cole": 42.3},
+    "points over replacement": {"Marcus Hale": 62.8, "Devin Cole": 48.1},
+    "injury risk":             {"Marcus Hale": 0.18, "Devin Cole": 0.12},
+    "survival probability":    {"Marcus Hale": 0.22, "Devin Cole": 0.61},
 }
 
 # Board row sent_comparisons (two comparisons supplied to the model)
@@ -36,6 +44,21 @@ BOARD_KNOWN = [
 ]
 HALE_COLE_KNOWN = ["Marcus Hale", "Devin Cole", "Alex Rowe", "Tyrell Moss"]
 
+
+def _flag_types(hard_flags: list[str]) -> set[str]:
+    """Return the set of flag type prefixes present."""
+    types: set[str] = set()
+    for f in hard_flags:
+        if f.startswith("direction error"):
+            types.add("direction")
+        elif f.startswith("ungrounded number"):
+            types.add("ungrounded_number")
+        elif f.startswith("unauthorized name"):
+            types.add("unauthorized_name")
+        elif f.startswith("comparative about unsent field"):
+            types.add("unsent_field")
+    return types
+
 # ---------------------------------------------------------------------------
 # v1.1 Case A — direction error: 40.0 called "higher" than 42.3
 # ---------------------------------------------------------------------------
@@ -46,14 +69,14 @@ V11_A_TEXT = (
 )
 
 def test_v11_a_direction_flag():
-    result = check_grounding(V11_A_TEXT, HALE_COLE, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
+    result = check_grounding(V11_A_TEXT, HALE_COLE_A, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
     assert not result["grounded"]
-    dirs = [f for f in result["hard_flags"] if "direction" in f]
-    assert dirs, f"expected direction flag, got: {result['hard_flags']}"
+    assert "direction" in _flag_types(result["hard_flags"]), \
+        f"expected direction flag, got: {result['hard_flags']}"
 
 # ---------------------------------------------------------------------------
 # v1.1 Case B — direction error (0.18 injury risk called "lower" than 0.12)
-#               + numbers: 51.5 appears twice, should not cause extra flags
+#               uses possessive shorthand "Hale's" and "Cole's" (no full names)
 # ---------------------------------------------------------------------------
 V11_B_TEXT = (
     "Marcus Hale is recommended over Devin Cole because his draft value of 51.5 is significantly "
@@ -63,14 +86,14 @@ V11_B_TEXT = (
 )
 
 def test_v11_b_direction_flag():
-    result = check_grounding(V11_B_TEXT, HALE_COLE, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
+    result = check_grounding(V11_B_TEXT, HALE_COLE_B, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
     assert not result["grounded"]
-    dirs = [f for f in result["hard_flags"] if "direction" in f]
-    assert dirs, f"expected direction flag, got: {result['hard_flags']}"
+    assert _flag_types(result["hard_flags"]) == {"direction"}, \
+        f"expected exactly {{direction}}, got: {result['hard_flags']}"
 
 def test_v11_b_no_spurious_number_flags():
     # All numbers (51.5, 42.3, 0.18, 0.12) are in the sent fact sheet
-    result = check_grounding(V11_B_TEXT, HALE_COLE, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
+    result = check_grounding(V11_B_TEXT, HALE_COLE_B, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
     num_flags = [f for f in result["hard_flags"] if "ungrounded number" in f]
     assert num_flags == [], f"unexpected number flags: {num_flags}"
 
@@ -136,7 +159,7 @@ INJECTED_TEXT = (
 )
 
 def test_injected_400_number_flag():
-    result = check_grounding(INJECTED_TEXT, HALE_COLE, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
+    result = check_grounding(INJECTED_TEXT, HALE_COLE_B, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
     num_flags = [f for f in result["hard_flags"] if "ungrounded number" in f and "'400'" in f]
     assert num_flags, f"expected '400' flagged, got: {result['hard_flags']}"
 
@@ -148,7 +171,7 @@ THIRD_NAME_TEXT = (
 )
 
 def test_third_player_name_flag():
-    result = check_grounding(THIRD_NAME_TEXT, HALE_COLE, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN + ["J. Gibbs"])
+    result = check_grounding(THIRD_NAME_TEXT, HALE_COLE_B, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN + ["J. Gibbs"])
     name_flags = [f for f in result["hard_flags"] if "unauthorized name" in f and "J. Gibbs" in f]
     assert name_flags, f"expected J. Gibbs flagged, got: {result['hard_flags']}"
 
@@ -285,6 +308,52 @@ def test_12_team_no_number_flag():
     num_flags = [f for f in result["hard_flags"] if "ungrounded number" in f and "'12'" in f]
     assert num_flags == [], f"'12' in '12-team' should not be flagged: {result['hard_flags']}"
 
+# ---------------------------------------------------------------------------
+# Surname alias: suffix stripping
+# ---------------------------------------------------------------------------
+
+def test_surname_suffix_cook_iii():
+    assert _surname("J. Cook III") == "Cook"
+
+def test_surname_suffix_jr():
+    assert _surname("Calvin Johnson Jr") == "Johnson"
+
+def test_surname_no_suffix():
+    assert _surname("Devin Cole") == "Cole"
+
+# ---------------------------------------------------------------------------
+# Surname alias: shared-surname guard — no false positive when pick and alt share surname
+# ---------------------------------------------------------------------------
+
+def test_shared_surname_guard_no_false_positive():
+    # "Johnson" appears in both names; surname alias must be suppressed.
+    # The sentence has correct direction (Johnson wins on draft value), so must be grounded.
+    sent = {
+        "draft value": {"Calvin Johnson": 55.0, "Andre Johnson": 40.0},
+    }
+    text = (
+        "Calvin Johnson is recommended over Andre Johnson because he has a higher draft value "
+        "of 55.0 compared to 40.0."
+    )
+    result = check_grounding(text, sent, "Calvin Johnson", "Andre Johnson", [])
+    assert result["grounded"], f"shared surname caused false positive: {result['hard_flags']}"
+
+# ---------------------------------------------------------------------------
+# Surname alias: possessive ("Hale's") in object position must NOT trigger direction error
+# ---------------------------------------------------------------------------
+
+def test_possessive_surname_object_position_no_flag():
+    # "higher than Cole's 42.3" — Cole is in object position; subject is Hale (higher DV=51.5).
+    # Direction is correct, so must be grounded.
+    sent = {
+        "draft value": {"Marcus Hale": 51.5, "Devin Cole": 42.3},
+    }
+    text = (
+        "Marcus Hale is recommended over Devin Cole because his draft value of 51.5 is "
+        "higher than Cole's 42.3."
+    )
+    result = check_grounding(text, sent, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
+    assert result["grounded"], f"possessive object caused false positive: {result['hard_flags']}"
 
 # ---------------------------------------------------------------------------
 # Integration: explain_pick with a mock Granite reply containing a false

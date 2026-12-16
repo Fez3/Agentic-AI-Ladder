@@ -224,6 +224,9 @@ for i, (_, row) in enumerate(top_pool_rows.iterrows()):
         "reason":      r["reason"],
         "model_id":    r["model_id"],
         "explanation": r["text"],
+        "grounded":    r["grounded"],
+        "hard_flags":  r["hard_flags"],
+        "soft_flags":  r["soft_flags"],
     })
 
 elapsed = time.perf_counter() - t0
@@ -245,15 +248,24 @@ granite_count  = sum(1 for r in results if r["source"] == "granite")
 template_count = len(results) - granite_count
 reason_counts: Counter = Counter(r["reason"] for r in results)
 
+grounded_count = sum(1 for r in results if r["grounded"])
+soft_total     = sum(len(r["soft_flags"]) for r in results)
+
 for r in results:
     src_tag = f"[{r['source']}:{r['reason']}]"
+    grd_tag = "grounded=✓" if r["grounded"] else "grounded=✗"
+    soft_n  = len(r["soft_flags"])
     print(f"\n#{r['rank']:2}  {r['player']:<28}  {r['position']:<4}  "
-          f"DV={r['draft_value']:.1f}  {src_tag}")
+          f"DV={r['draft_value']:.1f}  {src_tag}  {grd_tag}  soft={soft_n}")
     print(f"    vs {r['best_alt']}")
     print(f"    {textwrap.fill(r['explanation'], width=68, subsequent_indent='    ')}")
+    if r["hard_flags"]:
+        for hf in r["hard_flags"]:
+            print(f"    ⚠ {hf}")
 
 print(f"\n{SEP2}")
 print(f"Granite: {granite_count}   template: {template_count}   "
+      f"grounded: {grounded_count}/{len(results)}   soft_flags: {soft_total}   "
       f"reasons: {dict(reason_counts)}   elapsed: {elapsed:.1f} s")
 print(SEP)
 
@@ -276,21 +288,24 @@ lines = [
     f"**Prompt version:** `{PROMPT_VERSION}`  "
     f"**Mode:** {mode}",
     f"",
-    f"| Rank | Player | Pos | Draft value | Best alternative | Source | Reason | Explanation |",
-    f"|------|--------|-----|-------------|-----------------|--------|--------|-------------|",
+    f"| Rank | Player | Pos | Draft value | Best alternative | Source | Reason | Grounded | Soft flags | Explanation |",
+    f"|------|--------|-----|-------------|-----------------|--------|--------|----------|------------|-------------|",
 ]
 
 for r in results:
-    expl = r["explanation"].replace("|", "\\|").replace("\n", " ")
+    expl    = r["explanation"].replace("|", "\\|").replace("\n", " ")
+    grd_str = "yes" if r["grounded"] else "**no**"
+    soft_n  = len(r["soft_flags"])
     lines.append(
         f"| {r['rank']} | {r['player']} | {r['position']} "
         f"| {r['draft_value']} | {r['best_alt']} "
-        f"| {r['source']} | {r['reason']} | {expl} |"
+        f"| {r['source']} | {r['reason']} | {grd_str} | {soft_n} | {expl} |"
     )
 
 lines += [
     f"",
     f"**Summary:** Granite {granite_count}, template {template_count}; "
+    f"grounded: {grounded_count}/{len(results)}; soft_flags: {soft_total}; "
     f"reasons: {dict(reason_counts)}; elapsed {elapsed:.1f} s.",
 ]
 
