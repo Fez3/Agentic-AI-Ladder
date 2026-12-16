@@ -131,6 +131,56 @@ class TestAbstain:
 
 
 # ===========================================================================
+# 1b. Near-tie materiality threshold
+# ===========================================================================
+
+class TestNearTie:
+    """Gaps < 2 % of pick DV return near_tie without calling the model."""
+
+    def _alts_at(self, dv: float) -> pd.DataFrame:
+        """Single-row alternatives DataFrame with a given draft_value."""
+        return pd.DataFrame([{
+            "name_rank":      "Beta Alt",
+            "position":       "RB",
+            "pos_rank":       2,
+            "blended_points": 180.0,
+            "por":            50.0,
+            "injury_risk":    0.12,
+            "draft_value":    dv,
+            "survival_prob":  None,
+        }])
+
+    def test_small_gap_at_170_gives_near_tie(self):
+        """0.5-pt gap on a ~170 pick is 0.29 %, well under the 2 % threshold."""
+        model = _mock_model()
+        pick = _hale(draft_value=170.5)
+        result = explain_pick(pick, self._alts_at(170.0), ROSTER_NEEDS, model=model)
+        assert result["source"] == "template"
+        assert result["reason"] == "near_tie"
+        assert result["text"].startswith("Too close to call:")
+        assert "170.5" in result["text"] and "170.0" in result["text"]
+        model.chat.assert_not_called()
+
+    def test_gap_above_threshold_calls_model(self):
+        """A 3 % gap (5.25 pts on 175) exceeds the 2 % threshold → model called."""
+        model = _mock_model()
+        pick = _hale(draft_value=175.0)
+        result = explain_pick(pick, self._alts_at(169.75), ROSTER_NEEDS, model=model)
+        # 175.0 - 169.75 = 5.25; 2 % of 175 = 3.5; 5.25 > 3.5 → not near_tie
+        assert result["reason"] != "near_tie"
+        assert result["source"] == "granite"
+        model.chat.assert_called_once()
+
+    def test_exact_tie_gives_pick_not_highest_not_near_tie(self):
+        """Exact equal DV → pick_not_highest fires before near_tie check."""
+        model = _mock_model()
+        pick = _hale(draft_value=42.3)
+        result = explain_pick(pick, _alternatives(), ROSTER_NEEDS, model=model)
+        assert result["reason"] == "pick_not_highest"
+        model.chat.assert_not_called()
+
+
+# ===========================================================================
 # 2. Comparison direction
 # ===========================================================================
 
@@ -488,3 +538,12 @@ class TestBoardHook:
         mock_ep = self._fake_ep()
         self._call_recommend(monkeypatch, mock_ep)
         assert mock_ep.call_count <= 3
+
+    def test_row1_alternatives_are_rows_2_to_4(self, monkeypatch):
+        """Row 1's alternatives must be the 3 players ranked immediately below it."""
+        mock_ep = self._fake_ep()
+        self._call_recommend(monkeypatch, mock_ep)
+        # call_args_list[0] is the first explain_pick call (rank-1 player)
+        # positional arg index 1 is the alternatives DataFrame
+        first_alts = mock_ep.call_args_list[0][0][1]
+        assert list(first_alts["player_id"]) == ["p2", "p3", "p4"]

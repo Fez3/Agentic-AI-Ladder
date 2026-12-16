@@ -25,6 +25,10 @@ import pandas as pd
 
 PROMPT_VERSION = "v1.2"
 DEFAULT_MODEL_ID = "ibm/granite-4-h-small"
+# Differences smaller than 2 % of the pick's draft value are within typical
+# projection noise (~1–2 pts), so a prose explanation would overstate certainty.
+# 2 % was chosen as the smallest gap that reliably exceeds single-source noise.
+NEAR_TIE_PCT = 0.02
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "explain_v1_2.txt"
 
 _system_prompt_cache: Optional[str] = None
@@ -295,7 +299,7 @@ def explain_pick(
         ``facts``         — the fact sheet sent to the model (2 comparisons)
         ``comparisons``   — all pre-computed comparison statements (up to 4)
         ``source``        — ``"granite"`` or ``"template"``
-        ``reason``        — ``"ok"``, ``"pick_not_highest"``, or ``"api_error"``
+        ``reason``        — ``"ok"``, ``"pick_not_highest"``, ``"near_tie"``, or ``"api_error"``
         ``model_id``      — model identifier
         ``prompt_version``— ``"v1.2"``
     """
@@ -329,6 +333,30 @@ def explain_pick(
             "comparisons":    comparisons,
             "source":         "template",
             "reason":         "pick_not_highest",
+            "model_id":       DEFAULT_MODEL_ID,
+            "prompt_version": PROMPT_VERSION,
+        }
+
+    # --- Near-tie: gap too small to be meaningful ----------------------------
+    gap = pick["draft_value"] - alt["draft_value"]
+    if gap < NEAR_TIE_PCT * pick["draft_value"]:
+        near_tie_text = (
+            f"Too close to call: {pick['name']} and {alt['name']} have nearly"
+            f" equal draft value ({pick['draft_value']} vs {alt['draft_value']});"
+            f" decide on roster fit or preference."
+        )
+        near_tie_facts: dict = {
+            "pick":             pick,
+            "best_alternative": alt,
+            "comparisons":      comparisons,
+            "roster_needs":     roster_needs,
+        }
+        return {
+            "text":           near_tie_text,
+            "facts":          near_tie_facts,
+            "comparisons":    comparisons,
+            "source":         "template",
+            "reason":         "near_tie",
             "model_id":       DEFAULT_MODEL_ID,
             "prompt_version": PROMPT_VERSION,
         }
