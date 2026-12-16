@@ -388,13 +388,31 @@ def suggest_trades(
         if not (give_positions and get_positions):
             continue
 
-        give_pos = give_positions[0]
-        get_pos  = get_positions[0]
-        give_player = best_at_position(my_ids,    give_pos, pool)
-        get_player  = best_at_position(their_ids, get_pos,  pool)
-        if give_player.empty or get_player.empty:
+        # Evaluate every (give_pos, get_pos) pair and pick the highest-value
+        # combination.  Sort key: give_value desc, get_value desc, give_pos
+        # name asc (deterministic tie-breaker).
+        best_pair = None
+        for gv_pos in give_positions:
+            gv_player = best_at_position(my_ids, gv_pos, pool)
+            if gv_player.empty:
+                continue
+            gv_val = gv_player["draft_value"].iloc[0] * TRADE_EFFICIENCY
+            for gt_pos in get_positions:
+                gt_player = best_at_position(their_ids, gt_pos, pool)
+                if gt_player.empty:
+                    continue
+                gt_val = gt_player["draft_value"].iloc[0] * TRADE_EFFICIENCY
+                if (best_pair is None
+                        or gv_val > best_pair[0]
+                        or (gv_val == best_pair[0] and gt_val > best_pair[1])
+                        or (gv_val == best_pair[0] and gt_val == best_pair[1]
+                            and gv_pos < best_pair[2])):
+                    best_pair = (gv_val, gt_val, gv_pos, gt_pos, gv_player, gt_player)
+
+        if best_pair is None:
             continue
 
+        _, _, give_pos, get_pos, give_player, get_player = best_pair
         give_val = give_player["draft_value"].iloc[0] * TRADE_EFFICIENCY
         get_val  = get_player["draft_value"].iloc[0]  * TRADE_EFFICIENCY
 
