@@ -966,10 +966,11 @@ def recommend_picks(
                 ) if pd.notna(r.get("adp", float("nan"))) else None,
                 axis=1,
             )
-        rest = available[~available.index.isin(top.index)]
+        available_sorted = available.sort_values("final_score", ascending=False).reset_index(drop=True)
         texts: list[str] = []
-        for _, row in top.head(explain_top_n).iterrows():
-            texts.append(explain_pick(row, rest, roster_needs)["text"])
+        for i, (_, row) in enumerate(top.head(explain_top_n).iterrows()):
+            alternatives = available_sorted.iloc[i + 1 : i + 4]
+            texts.append(explain_pick(row, alternatives, roster_needs)["text"])
         top["explanation"] = texts + [""] * (len(top) - len(texts))
         _out_cols = _out_cols + ["explanation"]
 
