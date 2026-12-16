@@ -123,9 +123,11 @@ class TestAbstain:
 
     def test_abstain_when_pick_equals_best_alt(self):
         """Equal draft_value triggers abstain (pick must be strictly greatest)."""
-        result = explain_pick(_hale(42.3), _alternatives(), ROSTER_NEEDS, model=_mock_model())
+        model = _mock_model()
+        result = explain_pick(_hale(42.3), _alternatives(), ROSTER_NEEDS, model=model)
         assert result["source"] == "template"
         assert result["reason"] == "pick_not_highest"
+        model.chat.assert_not_called()
 
 
 # ===========================================================================
@@ -197,6 +199,7 @@ class TestComparisonDirection:
         stmts = _build_comparisons(self._pick(injury_risk=0.30), self._alt(injury_risk=0.05))
         ir = next(s for s in stmts if "injury risk" in s)
         assert "Beta" in ir
+        assert ir.startswith("Beta")
         assert "lower injury risk" in ir
 
     def test_injury_risk_tie_produces_no_statement(self):
