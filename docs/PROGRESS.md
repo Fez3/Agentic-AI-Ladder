@@ -10,8 +10,8 @@
 | 6 | watsonx smoke test | ✅ Done |
 | 7 | Explanation feature | ✅ Done |
 | 8 | Explanation tests + demo | ✅ Done |
-| 9 | Grounding guardrail | ⬜ Not started |
-| 10 | Eval + human review | ⬜ Not started |
+| 9 | Grounding guardrail | ✅ Done |
+| 10 | Eval + human review | ✅ Done |
 | 11 | Docs + evidence | ⬜ Not started |
 | 12 | Draft write-up | ⬜ Not started |
 | 13 | Submit | ⬜ Not started |

@@ -78,7 +78,7 @@
 ## Human review
 
 Ten rows selected for manual verification (includes ≥2 IDP, ≥2 near_tie; no grounding_failed rows in this run).
-Numbers and direction verified against the per-player table by Claude (claude.ai); football sense and tone reviewed by Fez.
+Numbers and direction verified against the per-player table by Claude (claude.ai); football sense and tone reviewed by Aaron Festinger.
 
 | # | Rank | Player | Pos | Source | Reason | Grounded | Numbers correct? | Direction correct? | Tone appropriate? | Notes |
 |---|------|--------|-----|--------|--------|----------|-----------------|-------------------|-------------------|-------|
