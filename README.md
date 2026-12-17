@@ -1,66 +1,36 @@
 # Fantasy Football Draft Assistant
 
-A Python package and Jupyter notebook for real-time draft decisions in a 12-team, half-PPR, IDP Sleeper league. Blends rankings from multiple sources into a Points Over Replacement (POR) model, weights each player's value by injury risk, and recommends picks with ADP-based urgency scoring. Includes in-season waiver and trade tools.
-
-A Granite model on watsonx.ai explains each top recommendation in plain English, grounded in the numbers the model itself computed.
+A Python package for real-time draft decisions in a 12-team, half-PPR, IDP Sleeper league.
+Also used as a lab demonstration of AI-assisted software development for the IBM "Generative and Agentic AI Expert Developer" badge.
 
 ---
 
 ## Architecture
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a full description of data sources, the ranking blend pipeline, POR derivation, injury-risk discounting, the draft recommendation engine, and the waiver and trade tools.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for data sources, ranking blend, POR derivation, injury-risk model, draft recommendation engine, and waiver/trade tools.
 
-**Package layout:**
+**`draftassist/` modules:**
 
-```
-draftassist/
-  utils.py       — string normalisation helpers (team codes, positions, name keys)
-  data.py        — Sleeper API calls and player database
-  rankings.py    — CSV loading, multi-source blend, ADP
-  value.py       — POR, injury risk, handcuff bonuses, recommendation engine
-  inseason.py    — waiver and trade tools
-  explain.py     — Granite/watsonx.ai explanation feature  [block 7]
-  guardrails.py  — grounding check and fallback logic       [block 9]
-  prompts/
-    explain_v1.txt — system prompt for the explanation model
-scripts/
-  watsonx_smoke_test.py  — verify watsonx.ai credentials and model access
-  eval_explanations.py   — run grounding evaluation across 30 players [block 10]
-tests/
-  test_draftassist.py    — 87-test pytest suite
-  fixtures/
-    baseline_board.csv   — pre-refactor output snapshot for regression tests
-logs/
-  explanations.jsonl     — per-call audit log (timestamp, model, grounding result)
-docs/
-  ARCHITECTURE.md        — full architecture reference
-  AI_LOG.md              — log of all AI-generated changes with reviewer notes
-  EVAL.md                — grounding evaluation results              [block 10]
-  PROGRESS.md            — badge block checklist
-```
+| Module | Purpose |
+|--------|---------|
+| `utils.py` | String normalisation: team codes, positions, name match keys |
+| `data.py` | Sleeper API calls and player database cache |
+| `rankings.py` | CSV loading, multi-source weighted blend, ADP |
+| `value.py` | POR, injury risk, handcuff bonuses, recommendation engine |
+| `inseason.py` | Waiver and trade tools |
+| `explain.py` | Granite/watsonx.ai explanation feature with abstain and near-tie logic |
+| `guardrails.py` | Grounding check (numbers, names, directions) and template fallback |
 
 ---
 
 ## Setup
 
-### Prerequisites
-
-- Python 3.12
-- A watsonx.ai project (IBM Cloud or TechZone sandbox) with an API key
-- The project venv created with `uv` (already committed as `.venv/`)
-
-### Install dependencies
-
 ```bash
-# From repo root — activate the project venv
-source .venv/bin/activate
-
-pip install "ibm-watsonx-ai==1.9.1" pytest pytest-cov python-dotenv
+uv venv --python 3.12 && source .venv/bin/activate
+pip install -e . "ibm-watsonx-ai==1.9.1" pytest python-dotenv
 ```
 
-### Environment variables
-
-Create a `.env` file in the repo root (it is already in `.gitignore`):
+`.env` in repo root (git-ignored):
 
 ```
 WATSONX_URL=https://us-south.ml.cloud.ibm.com
@@ -68,110 +38,83 @@ WATSONX_APIKEY=<your IBM Cloud API key>
 WATSONX_PROJECT_ID=<your watsonx.ai project ID>
 ```
 
-Verify the connection:
-
-```bash
-.venv/bin/python scripts/watsonx_smoke_test.py
-```
-
-Expected output: a list of available chat models and a reply from `ibm/granite-4-h-small`.
-
-### Ranking CSV files
-
-Place the ranking CSV files in the `rankings/` directory. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#1-data-sources) for the expected filenames and weights. The Sleeper player database is cached automatically to `sleeper_cache/players_nfl.json` on first run.
-
 ---
 
-## Running the draft board
-
-Open `sleeper_idp_draft_assistant_11.ipynb` in Jupyter and run all cells top to bottom. The config cell at the top contains the only values you need to set:
-
-```python
-LEAGUE_ID    = "<your Sleeper league ID>"
-DRAFT_ID     = "<your Sleeper draft ID>"
-MY_USER_ID   = "<your Sleeper user ID>"   # run get_user_id() once to find this
-MY_DRAFT_SLOT = 4                          # your snake-draft position (1-based)
-```
-
-The notebook then:
-1. Loads the Sleeper player database and ranking CSVs
-2. Blends rankings, computes POR and injury risk
-3. Enters a live refresh loop (every 15 s) that calls `recommend_picks` and prints the top-15 recommendations for your next turn
-
-**Without explanations** (current default): the board shows `name`, `position`, `team`, `draft_value`, `pick_reason`, `final_score`, `adp`, `likely_gone`, and `bye_conflict`.
-
-**With AI explanations** (available after block 7): pass `explain=True` to the board function and set your watsonx.ai credentials in `.env`. An `Explanation` column is added for the top N picks, each containing 2–3 sentences grounded in the fact sheet for that player:
-
-```python
-recommend_picks(..., explain=True, explain_top_n=10)
-```
-
-If the watsonx.ai call fails or the grounding check rejects the output, a template fallback explanation is shown instead and the event is recorded in `logs/explanations.jsonl`.
-
----
-
-## Running the tests
+## Usage
 
 ```bash
-# Unit tests
-.venv/bin/python -m pytest tests/test_draftassist.py -v
+# Live draft board with AI explanations
+.venv/bin/python scripts/run_board_explained.py
 
-# With coverage
-.venv/bin/python -m pytest tests/test_draftassist.py --cov=draftassist --cov-report=term-missing
-```
+# Run the three prompt-lab test cases (normal / abstain / injection)
+.venv/bin/python scripts/try_explain.py
 
-The suite has 87 tests covering the ranking blend, POR, injury risk, slot logic, ADP timing, handcuff bonuses, and a full-pipeline regression against `tests/fixtures/baseline_board.csv`.
-
----
-
-## Running the evaluation
-
-```bash
+# Grounding evaluation over board top-30 + IDP fills → docs/EVAL.md
 .venv/bin/python scripts/eval_explanations.py
+
+# Full test suite (156 tests)
+.venv/bin/python -m pytest -q
 ```
 
-Runs `explain_pick` on 30 players spread across positions (IDP included) and writes results to `docs/EVAL.md`. Reports: grounding pass rate, fallback rate, average explanation length, and any explanation that names a player other than the one being explained. Human review notes are added directly to `docs/EVAL.md`.
+---
+
+## How explanations work
+
+1. **Code decides the pick** — `explain_pick` in `value.py` selects the top-ranked available player
+   and computes comparison statements (draft value, POR, injury risk, survival probability)
+   entirely in Python. The model never chooses the numbers.
+
+2. **Granite only phrases** — the fact sheet (JSON with the pick, best alternative, computed
+   comparisons, and open roster positions) is sent to `ibm/granite-4-h-small` via watsonx.ai.
+   The model is asked to write 2–3 sentences using only those numbers.
+   Prompt: `draftassist/prompts/explain_v1_2.txt`.
+
+3. **Grounding check** — `guardrails.check_grounding` scans the reply for ungrounded numbers,
+   unauthorised player names, comparatives about fields not in the fact sheet, and directional
+   errors (e.g. claiming a higher value is lower). Failures set hard flags.
+
+4. **Template fallback** — any hard flag replaces the model reply with a deterministic sentence
+   built from the fact sheet. The source (`granite` or `template`) and reason are recorded in
+   `logs/explanations.jsonl`.
 
 ---
 
 ## Responsible AI
 
-### Grounding
+**Abstain and near-tie rules.** The model is not called when the pick lacks the highest draft
+value (`pick_not_highest`), or when the gap to the best alternative is under 2% (`near_tie`).
+Both return a deterministic template.
 
-The Granite model receives a structured JSON fact sheet built from computed columns only — blended rank, projected points, POR, injury weight, adjusted value, top 3 alternatives, and open roster positions. The system prompt instructs it to use only those numbers, never to invent stats, news, or injuries, and to reply "insufficient data" if the facts do not support a clear reason.
+**Comparisons computed in code.** Direction statements are built from pool data before the prompt
+is sent; the model cannot invent direction claims it was not given.
 
-After each call, `guardrails.check_grounding(text, fact_sheet)` extracts every number and player name from the explanation and flags anything that does not appear in the fact sheet (within rounding). Flagged outputs are replaced with a deterministic template built from the fact sheet.
+**Name sanitisation.** Names are screened for injection indicators before the prompt; flagged
+names are replaced with `"Player <pos> #<pos_rank>"`.
 
-### Fallback behavior
+**Grounding guardrail.** `check_grounding` raises hard flags for ungrounded numbers (not within
+±0.05 of any sent value), unauthorised player names, comparatives about unsent fields, and
+direction errors. Soft flags catch vague phrases ("elite", "significant", "current round").
+Any hard flag replaces the model reply with a template.
 
-If the watsonx.ai API call fails (timeout, quota, unavailable model) or the grounding check flags the output, `explain_pick` falls back to a template string of the form:
+**Audit log.** Every call appends one JSON line to `logs/explanations.jsonl` (timestamp, model
+ID, prompt version, player, grounded, hard flags, source). The API key is never written to the
+log. The log file is git-ignored.
 
-> "{name} ranks {pos_rank} at {position} with a POR of {por:.1f} and an adjusted draft value of {draft_value:.1f}. Top alternatives at this position: {alt1}, {alt2}, {alt3}."
+**Human review.** All AI-generated code was reviewed before commit; see
+[docs/AI_LOG.md](docs/AI_LOG.md). Explanation samples were graded in [docs/EVAL.md](docs/EVAL.md).
 
-The draft board always displays something; a failed API call never crashes the recommendation loop.
+**Known limitations.** The 2% near-tie threshold means the model is called on roughly one third
+of board positions; the remainder receive template output. Some Granite replies contain soft-flagged
+phrases that are logged but not blocked.
 
-### Logging
+---
 
-Every call to `explain_pick` appends a JSON line to `logs/explanations.jsonl`:
+## Tools used
 
-```json
-{
-  "timestamp": "2026-12-15T14:00:00Z",
-  "model_id": "ibm/granite-4-h-small",
-  "prompt_version": "explain_v1",
-  "player": "...",
-  "grounded": true,
-  "flagged_items": [],
-  "used_fallback": false
-}
-```
+| Tool | Role |
+|------|------|
+| IBM Bob (watsonx.ai) | Architecture design, notebook refactor into `draftassist/` package, pytest suite |
+| watsonx.ai Prompt Lab + `ibm/granite-4-h-small` | Explanation prompt design and iteration (v1 → v1.2) |
+| Claude Code | watsonx.ai integration, `explain.py`, `guardrails.py`, `eval_explanations.py`, test suites |
 
-The API key is never written to the log or printed to the terminal.
-
-### Human review
-
-All AI-generated code (Bob blocks 1–5, Claude Code blocks 6–10) was reviewed by a human before commit. The reviewer checked each diff for correctness, security issues, and ungrounded logic. A sample of explanation outputs was read and rated in `docs/EVAL.md`. See `docs/AI_LOG.md` for the full log of changes and reviewer actions.
-
-### Data used
-
-All player data is sourced from public fantasy football ranking sites (FantasyPros, RotoBaller, Draft Sharks) and the public Sleeper API. No client data, IBM-confidential data, or personally identifiable information is used or stored.
+Full history in [docs/AI_LOG.md](docs/AI_LOG.md).
