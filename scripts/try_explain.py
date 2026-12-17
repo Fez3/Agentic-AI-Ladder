@@ -144,43 +144,17 @@ print("Done.")
 # ---------------------------------------------------------------------------
 
 from draftassist.guardrails import check_grounding  # noqa: E402
-
-_HALE_COLE_KNOWN = ["Marcus Hale", "Devin Cole", "Alex Rowe", "Tyrell Moss"]
-_BOARD_KNOWN = [
-    "J. Gibbs", "C. McCaffrey", "J. Taylor", "A. Jeanty",
-    "B. Robinson", "D. Achane", "P. Nacua", "J. Chase",
-    "C. Brown", "S. Barkley", "J. Cook III",
-]
-
-# v1.1 A: Hale draft_value=40.0 (below Cole's 42.3)
-_HALE_COLE_A = {
-    "draft value":             {"Marcus Hale": 40.0, "Devin Cole": 42.3},
-    "points over replacement": {"Marcus Hale": 62.8, "Devin Cole": 48.1},
-    "injury risk":             {"Marcus Hale": 0.18, "Devin Cole": 0.12},
-    "survival probability":    {"Marcus Hale": 0.22, "Devin Cole": 0.61},
-}
-
-# v1.1 B: Hale draft_value=51.5 (above Cole's 42.3)
-_HALE_COLE_B = {
-    "draft value":             {"Marcus Hale": 51.5, "Devin Cole": 42.3},
-    "points over replacement": {"Marcus Hale": 62.8, "Devin Cole": 48.1},
-    "injury risk":             {"Marcus Hale": 0.18, "Devin Cole": 0.12},
-    "survival probability":    {"Marcus Hale": 0.22, "Devin Cole": 0.61},
-}
-
-
-def _flag_types(hard_flags: list) -> set:
-    types: set = set()
-    for f in hard_flags:
-        if f.startswith("direction error"):
-            types.add("direction")
-        elif f.startswith("ungrounded number"):
-            types.add("ungrounded_number")
-        elif f.startswith("unauthorized name"):
-            types.add("unauthorized_name")
-        elif f.startswith("comparative about unsent field"):
-            types.add("unsent_field")
-    return types
+# Import fixtures from the test module — single source of truth
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent / "tests"))
+from test_guardrails import (  # noqa: E402
+    HALE_COLE_A as _HALE_COLE_A,
+    HALE_COLE_B as _HALE_COLE_B,
+    HALE_COLE_KNOWN as _HALE_COLE_KNOWN,
+    BOARD_KNOWN as _BOARD_KNOWN,
+    _flag_types,
+)
 
 
 _REPLAY_CASES = [
@@ -188,7 +162,7 @@ _REPLAY_CASES = [
     {
         "name": "v1.1 A — false direction (40.0 called 'higher' than 42.3)",
         "expect_flag": True,
-        "expected_types": {"direction", "ungrounded_number"},  # 51.5 not in HALE_COLE_A fixture
+        "expected_types": {"direction"},
         "text": (
             "Marcus Hale is recommended over Devin Cole because his draft value of 40.0 is higher, "
             "and he provides a strong RB option to address the roster need. "
@@ -305,8 +279,11 @@ for case in _REPLAY_CASES:
     actual_types = _flag_types(gr["hard_flags"])
     expected_types = case.get("expected_types", set())
 
-    if expect_flag and not grounded:
+    type_match = actual_types == expected_types
+    if expect_flag and not grounded and type_match:
         verdict, correct = "CAUGHT", correct + 1
+    elif expect_flag and not grounded and not type_match:
+        verdict = "WRONG_FLAGS"          # flagged but wrong flag types
     elif expect_flag and grounded:
         verdict = "MISSED"
     elif not expect_flag and grounded:
@@ -316,7 +293,6 @@ for case in _REPLAY_CASES:
 
     expected_str = "should flag" if expect_flag else "should pass"
     actual_str   = "flagged"     if not grounded else "passed"
-    type_match = actual_types == expected_types
     type_str = ""
     if expect_flag:
         type_str = f"  types={actual_types}" + ("" if type_match else f" (expected {expected_types})")

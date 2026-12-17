@@ -17,6 +17,7 @@ import pandas as pd
 HALE_COLE_A = {
     "draft value":             {"Marcus Hale": 40.0, "Devin Cole": 42.3},
     "points over replacement": {"Marcus Hale": 62.8, "Devin Cole": 48.1},
+    "risk-adjusted POR":       {"Marcus Hale": 51.5, "Devin Cole": 42.3},
     "injury risk":             {"Marcus Hale": 0.18, "Devin Cole": 0.12},
     "survival probability":    {"Marcus Hale": 0.22, "Devin Cole": 0.61},
 }
@@ -25,6 +26,7 @@ HALE_COLE_A = {
 HALE_COLE_B = {
     "draft value":             {"Marcus Hale": 51.5, "Devin Cole": 42.3},
     "points over replacement": {"Marcus Hale": 62.8, "Devin Cole": 48.1},
+    "risk-adjusted POR":       {"Marcus Hale": 51.5, "Devin Cole": 42.3},
     "injury risk":             {"Marcus Hale": 0.18, "Devin Cole": 0.12},
     "survival probability":    {"Marcus Hale": 0.22, "Devin Cole": 0.61},
 }
@@ -71,8 +73,8 @@ V11_A_TEXT = (
 def test_v11_a_direction_flag():
     result = check_grounding(V11_A_TEXT, HALE_COLE_A, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
     assert not result["grounded"]
-    assert "direction" in _flag_types(result["hard_flags"]), \
-        f"expected direction flag, got: {result['hard_flags']}"
+    assert _flag_types(result["hard_flags"]) == {"direction"}, \
+        f"expected exactly {{direction}}, got: {result['hard_flags']}"
 
 # ---------------------------------------------------------------------------
 # v1.1 Case B — direction error (0.18 injury risk called "lower" than 0.12)
