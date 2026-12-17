@@ -12,7 +12,7 @@
 | 6 | D. Achane | RB | 171.3 | P. Nacua | template | near_tie | yes | 0 | Too close to call: D. Achane and P. Nacua have nearly equal draft value (171.3 vs 170.8); decide on roster fit or preference. |
 | 7 | P. Nacua | WR | 170.8 | J. Chase | template | near_tie | yes | 0 | Too close to call: P. Nacua and J. Chase have nearly equal draft value (170.8 vs 170.3); decide on roster fit or preference. |
 | 8 | J. Chase | WR | 170.3 | C. Brown | granite | ok | yes | 0 | J. Chase is recommended over C. Brown because he has a higher draft value (170.3 vs 164.7) and a lower injury risk (0.09 vs 0.13). |
-| 9 | C. Brown | RB | 164.7 | S. Barkley | granite | ok | yes | 1 | C. Brown is recommended over S. Barkley because he has a higher draft value, which is important for your team's needs at the running back position. While S. Barkley has a slightly lower injury risk, the difference is minimal, and C. Brown's superior draft value makes him the better choice for your roster. |
+| 9 | C. Brown | RB | 164.7 | S. Barkley | granite | ok | yes | 1 | C. Brown is recommended over S. Barkley because he has a higher draft value (164.7 vs 151.2), which makes him a better choice for your team's needs at this stage. While S. Barkley has a slightly lower injury risk (0.11 vs 0.13), the difference is minimal, and C. Brown's superior draft value makes him the more valuable pick for your roster. |
 | 10 | S. Barkley | RB | 151.2 | J. Cook III | template | near_tie | yes | 0 | Too close to call: S. Barkley and J. Cook III have nearly equal draft value (151.2 vs 148.7); decide on roster fit or preference. |
 
-**Summary:** Granite 6, template 4; grounded: 10/10; soft_flags: 4; reasons: {'ok': 6, 'near_tie': 4}; elapsed 9.2 s.
+**Summary:** Granite 6, template 4; grounded: 10/10; soft_flags: 4; reasons: {'ok': 6, 'near_tie': 4}; elapsed 8.3 s.
