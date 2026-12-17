@@ -375,6 +375,79 @@ class _MockModel:
         }
 
 
+# ---------------------------------------------------------------------------
+# Tokenization: names with periods in subject position ("T. Etienne Jr.")
+# ---------------------------------------------------------------------------
+
+def test_period_name_pick_subject_grounded():
+    # "T. Etienne Jr." contains periods that previously caused sentence splits.
+    sent = {
+        "draft value": {"T. Etienne Jr.": 108.4, "Matthew Stafford": 102.3},
+        "injury risk": {"T. Etienne Jr.": 0.13,  "Matthew Stafford": 0.07},
+    }
+    text = (
+        "T. Etienne Jr. is recommended over Matthew Stafford because he has a higher draft value "
+        "(108.4 vs 102.3), which makes him a better pick for your roster needs. Although Matthew "
+        "Stafford has a lower injury risk (0.07 vs 0.13), the difference in draft value is more "
+        "significant for your team's current requirements."
+    )
+    result = check_grounding(text, sent, "T. Etienne Jr.", "Matthew Stafford",
+                             ["T. Etienne Jr.", "Matthew Stafford"])
+    assert result["grounded"], f"unexpected hard flags: {result['hard_flags']}"
+    assert result["hard_flags"] == []
+
+
+def test_period_name_alt_subject_grounded():
+    # "Will Anderson Jr." as pick; claim about pick's higher DV and lower IR — both correct.
+    sent = {
+        "draft value": {"Will Anderson Jr.": 87.9, "R. Dowdle": 84.8},
+        "injury risk": {"Will Anderson Jr.": 0.07, "R. Dowdle": 0.1},
+    }
+    text = (
+        "Will Anderson Jr. is recommended over R. Dowdle because he has a higher draft value "
+        "(87.9 vs 84.8) and a lower injury risk (0.07 vs 0.1)."
+    )
+    result = check_grounding(text, sent, "Will Anderson Jr.", "R. Dowdle",
+                             ["Will Anderson Jr.", "R. Dowdle"])
+    assert result["grounded"], f"unexpected hard flags: {result['hard_flags']}"
+    assert result["hard_flags"] == []
+
+
+def test_possessive_surname_mid_text_grounded():
+    # "Hale's superior draft value" — possessive surname in later clause must resolve to pick.
+    sent = {
+        "draft value":          {"Marcus Hale": 51.5, "Devin Cole": 42.3},
+        "survival probability": {"Marcus Hale": 0.22, "Devin Cole": 0.61},
+    }
+    text = (
+        "Marcus Hale is recommended over Devin Cole because he has a higher draft value "
+        "(51.5 vs 42.3), which aligns with your team's need for a running back. While Devin Cole "
+        "has a higher survival probability (0.61 vs 0.22), Hale's superior draft value makes him "
+        "the better choice for your roster."
+    )
+    result = check_grounding(text, sent, "Marcus Hale", "Devin Cole", HALE_COLE_KNOWN)
+    assert result["grounded"], f"unexpected hard flags: {result['hard_flags']}"
+    assert result["hard_flags"] == []
+
+
+def test_period_name_alt_true_claim_grounded():
+    # Alt "T. Etienne Jr." correctly stated to have lower injury risk.
+    # Pick "B. Robinson" correctly stated to have higher draft value.
+    sent = {
+        "draft value": {"B. Robinson": 120.0, "T. Etienne Jr.": 110.0},
+        "injury risk": {"B. Robinson": 0.12,  "T. Etienne Jr.": 0.09},
+    }
+    text = (
+        "While T. Etienne Jr. has a lower injury risk (0.09 vs 0.12), "
+        "B. Robinson has the higher draft value (120.0 vs 110.0)."
+    )
+    result = check_grounding(text, sent, "B. Robinson", "T. Etienne Jr.",
+                             ["B. Robinson", "T. Etienne Jr."])
+    assert result["grounded"], f"unexpected hard flags: {result['hard_flags']}"
+    assert result["hard_flags"] == []
+
+
+# ---------------------------------------------------------------------------
 def test_explain_pick_grounding_failed():
     """A false direction claim from Granite is caught and replaced with the template."""
     from draftassist.explain import explain_pick
